@@ -1,0 +1,8 @@
+PX4-Autopilot/
+runs/*/fs/
+runs/*/eeprom/
+runs/*/etc
+runs/*/test_data
+runs/*/parameters*.bson
+*.ulg
+__pycache__/

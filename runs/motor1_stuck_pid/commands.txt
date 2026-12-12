@@ -1,0 +1,5 @@
+  COM_RC_IN_MODE: curr: 1 -> new: 4
+  COM_DL_LOSS_T: curr: 10 -> new: 300
+  MIS_TAKEOFF_ALT: curr: 2.5000 -> new: 5.0000
+t=1797109310.939754131 failure motor stuck -i 1
+WARN  [failure] inject failure unit: motor (101), type: stuck (2), instance: 1
