@@ -1,8 +1,9 @@
++ rotor_effectiveness_estimator start
 + mc_indi_rate_control start
 + mc_rate_control stop
 + mc_indi_rate_control status
 INFO  [mc_indi_rate_control] loop rate 250 Hz, tau_f [0.000 0.000 0.000], alpha_ref [0.00 0.00 0.00]
-mc_indi_rate_control: cycle: 740 events, 0us elapsed, 0.00us avg, min 0us max 0us 0.000us rms
+mc_indi_rate_control: cycle: 743 events, 0us elapsed, 0.00us avg, min 0us max 0us 0.000us rms
 + commander takeoff
 + param set SIH_MOT_FAIL_EFF 0.5
   SIH_MOT_FAIL_EFF: curr: 1.0000 -> new: 0.5000

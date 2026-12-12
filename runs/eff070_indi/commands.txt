@@ -1,3 +1,4 @@
++ rotor_effectiveness_estimator start
 + mc_indi_rate_control start
 + mc_rate_control stop
 + mc_indi_rate_control status

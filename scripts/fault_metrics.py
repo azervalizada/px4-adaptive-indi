@@ -30,7 +30,7 @@ def get(u, name):
 
 def metrics(path):
     u = ULog(path)
-    t_fault = [m.timestamp for m in u.logged_messages if "effectiveness" in m.message]
+    t_fault = [m.timestamp for m in u.logged_messages if re.search(r"(^|\] )motor \d effectiveness", m.message)]
     if not t_fault:
         return None
     tf = t_fault[0] * 1e-6

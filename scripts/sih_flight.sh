@@ -43,6 +43,12 @@ export PX4_PARAM_SYS_FAILURE_EN=1
 export PX4_PARAM_MIS_TAKEOFF_ALT=5
 export PX4_PARAM_SDLOG_PROFILE=${PX4_PARAM_SDLOG_PROFILE:-9}   # default + system identification (full-rate IMU, torque, motors)
 
+# log the project's own topics (PX4 adds this file's topics to the logger profile)
+if [ -x "$BIN/px4-rotor_effectiveness_estimator" ]; then
+  mkdir -p "$RUN/fs/etc/logging"                       # PX4_STORAGEDIR in SITL is ./fs
+  echo "rotor_effectiveness 0" > "$RUN/fs/etc/logging/logger_topics.txt"
+fi
+
 PX4_SYS_AUTOSTART=$AIRFRAME PX4_SIMULATOR=sihsim \
   "$BIN/px4" -d -s "$BUILD/etc/init.d-posix/rcS" "$BUILD/etc" > px4_console.txt 2>&1 &
 PX4_PID=$!
@@ -50,6 +56,7 @@ trap 'kill $PX4_PID 2>/dev/null; wait $PX4_PID 2>/dev/null' EXIT
 
 c() { echo "+ $*" >> commands.txt; "$BIN/px4-$1" "${@:2}" >> commands.txt 2>&1; }
 sleep 12                                   # let the EKF converge
+[ -x "$BIN/px4-rotor_effectiveness_estimator" ] && c rotor_effectiveness_estimator start   # read-only, always on
 if [ "$RATE_CTRL" = indi ]; then           # swap the rate controller (needs the external module build)
   c mc_indi_rate_control start             # start first: in lockstep the sim stalls without a running rate controller
   sleep 1

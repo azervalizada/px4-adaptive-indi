@@ -1,6 +1,7 @@
++ rotor_effectiveness_estimator start
 + commander takeoff
 + maneuver scripts/maneuvers/excite.py
-excite: hover thrust ~ 0.496
+excite: hover thrust ~ 0.495
 excite: done
 + commander mode auto:loiter
 + commander land

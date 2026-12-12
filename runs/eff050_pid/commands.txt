@@ -1,3 +1,4 @@
++ rotor_effectiveness_estimator start
 + commander takeoff
 + param set SIH_MOT_FAIL_EFF 0.5
   SIH_MOT_FAIL_EFF: curr: 1.0000 -> new: 0.5000

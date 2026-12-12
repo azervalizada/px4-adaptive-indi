@@ -8,9 +8,10 @@ software-in-the-loop (SIH) on a quadrotor and a standard VTOL (quadplane).
 > ideas, not the code behind any publication. Results here are from PX4 SITL and are
 > not reported in, or taken from, the author's research paper on the same topic.
 
-**Status:** steps 1-3 of 7 done. An INDI rate controller runs in PX4, matches the stock PID's
-rate tracking, and under an undetected partial rotor fault halves the peak tilt and cuts
-the position excursion by 5x. Next: online identification of the faulty rotor.
+**Status:** steps 1-4 of 7 done. An INDI rate controller runs in PX4, matches the stock PID's
+rate tracking, and under an undetected partial rotor fault halves the peak tilt and keeps
+the position excursion 5-10x smaller. An onboard estimator identifies which rotor lost how
+much thrust within about 0.1 s, with no false alarms in aggressive maneuvers.
 
 ## Why
 
@@ -30,14 +31,18 @@ project adds:
 
 One rotor silently loses part of its thrust in hover (PX4 SIH quadrotor). With the INDI rate
 controller from this repository the peak tilt is halved and the position excursion is 5x
-smaller than with PX4's stock PID, without any knowledge of the fault. Below η ≈ 0.5 no
+smaller than with PX4's stock PID, without any knowledge of the fault. Separately, the
+onboard estimator finds the faulty rotor and its remaining effectiveness within about 0.1 s. Below η ≈ 0.5 no
 rate controller can keep the vehicle airborne in this configuration; the reason, and what
 it takes to go further, are in [Partial rotor faults](#partial-rotor-faults-step-3).
 
 ## Repository layout
 
 ```
-src/modules/mc_indi_rate_control/   the INDI rate controller (PX4 external module)
+src/modules/mc_indi_rate_control/          the INDI rate controller (PX4 external module)
+src/modules/rotor_effectiveness_estimator/ online per-rotor effectiveness (RLS), publishes rotor_effectiveness
+msg/RotorEffectiveness.msg                 the new uORB message
+tests/                                     host unit tests (no PX4 runtime needed)
 patches/                            small PX4 patch: partial rotor effectiveness in SIH
 results/                            metrics tables (CSV)
 scripts/
@@ -47,6 +52,9 @@ scripts/
   compare_tracking.py         rate-tracking comparison of two controllers
   sweep_eff.sh                partial-fault sweep, PID and INDI
   fault_metrics.py            metrics and summary figure of the sweep
+  identify_motor_effectiveness.py   per-motor effectiveness matrix for the estimator
+  rls_reference.py            Python reference of the onboard estimator, runs on a ULog
+  estimator_eval.py           onboard estimate vs the injected fault
   plot_ulog.py                overview plots from one or more ULogs
 runs/             console output and command transcript of each flight (ULogs not committed)
 figures/          plots
@@ -193,19 +201,19 @@ Hover at 5 m, then rotor 1 silently drops to a fraction η of its command
 
 | η | | peak tilt [deg] | altitude loss [m] | peak horizontal dev. [m] | outcome |
 |---|---|---|---|---|---|
-| 0.7 | PID | 5.5 | 0.13 | 0.26 | holds |
-| | **INDI** | **2.3** | 0.13 | **0.11** | holds |
-| 0.5 | PID | 11.5 | 0.70 | 0.61 | holds |
-| | **INDI** | **5.1** | **0.32** | **0.12** | holds |
-| 0.4 | PID | 16.0 | to ground | 0.71 | descends, 1.8 m/s |
-| | INDI | 7.0 | to ground | 0.11 | descends level, 1.8 m/s |
+| 0.7 | PID | 5.6 | 0.12 | 0.29 | holds |
+| | **INDI** | **2.5** | 0.14 | **0.06** | holds |
+| 0.5 | PID | 11.7 | 0.70 | 0.61 | holds |
+| | **INDI** | **5.4** | **0.33** | **0.09** | holds |
+| 0.4 | PID | 16.2 | to ground | 0.76 | descends, 1.8 m/s |
+| | INDI | 6.7 | to ground | 0.11 | descends level, 1.8 m/s |
 | 0.2 | PID | 23.6 | to ground | 0.94 | descends spinning, 4.1 m/s |
-| | INDI | 10.4 | to ground | 0.15 | descends spinning, 4.1 m/s |
+| | INDI | 10.3 | to ground | 0.11 | descends spinning, 4.1 m/s |
 
 ![η = 0.5, stock PID vs INDI](figures/05_eta050_pid_vs_indi.png)
 
 - **While the vehicle can hold altitude (η ≥ 0.5), INDI halves the peak tilt and keeps the
-  position excursion 5x smaller**, with no knowledge of the fault and no gain changes. The PID
+  position excursion 5-7x smaller**, with no knowledge of the fault and no gain changes. The PID
   needs its integrator to wind up before it cancels the new torque imbalance; INDI sees the
   imbalance at once as a difference between commanded and measured angular acceleration.
 - **Below η ≈ 0.5 neither controller can stay airborne, and that is physics, not tuning.** In
@@ -218,7 +226,67 @@ Hover at 5 m, then rotor 1 silently drops to a fraction η of its command
   use the freed thrust to hold altitude. That needs to know *which* rotor is weak and *how weak*,
   which is what the online identification in step 4 provides.
 
-### Running it
+## Online rotor-effectiveness estimation (`src/modules/rotor_effectiveness_estimator`)
+
+A read-only module that runs next to whichever rate controller is active and publishes, on
+a new uORB topic `rotor_effectiveness`, how much thrust each rotor still delivers (η, 1 =
+healthy), the estimate's variance, an innovation test ratio and a reset counter.
+
+**Measurement model.** Per gyro sample, with the motor commands u passed through the actuator
+model and the same filters as each measurement:
+
+    alpha_k − D·omega_k = Σ_i s_k,i b_k u_i η_i     (k = roll, pitch, yaw)
+    a_z + c_d·v_bz      = Σ_i −k_T u_i η_i          (body-z specific force, vertical drag)
+
+In hover these four equations fix the four η, so no extra excitation is needed. b, k_T, D and c_d
+come from `scripts/identify_motor_effectiveness.py` on a healthy excitation flight: b = 41.6 /
+42.2 / 3.4 rad/s² per unit command (R² 0.97 on roll and pitch), k_T = 5.00 m/s², c_d = 1.00 1/s.
+The last two equal SIH's true values (four rotors' thrust over mass, and `SIH_KDV`/mass). The
+vertical-drag term is not optional: without it every η came out about 30 % too high in a 3 m/s
+descent.
+
+**Estimator.** Multi-output recursive least squares on η with exponential forgetting (2 s), rows
+weighted by their noise. A **change detector** low-passes the normalized innovation squared;
+when it stays above 20 (about 4 when the model fits), the covariance is reset so the estimate
+jumps to the new fault instead of averaging old and new behaviour. The detector is held off
+on the ground: PX4's land detector reports "not landed" while the rotors spin up, and the
+ground reaction would look like a fault, so the estimator also requires 0.5 m of height and
+one second of free flight.
+
+The algorithm was tuned first in Python ([`scripts/rls_reference.py`](scripts/rls_reference.py),
+same equations) on recorded logs, then ported; [`tests/test_rotor_effectiveness_rls.cpp`](tests/test_rotor_effectiveness_rls.cpp)
+checks the C++ class on synthetic data on the host.
+
+### Results
+
+![Onboard estimate after faults of different severity](figures/06_rotor_effectiveness_estimate.png)
+
+All 12 flights of the fault sweep (6 severities × 2 controllers), estimate 1-9 s after the fault:
+
+| true η | estimated η, faulty rotor | healthy rotors | detected after | within 0.05 after |
+|---|---|---|---|---|
+| 0.70 | 0.700 / 0.700 | 0.999 - 1.001 | 0.10 s | 0.12-0.14 s |
+| 0.50 | 0.498 / 0.499 | 0.996 - 1.005 | 0.08 s | 0.12-0.14 s |
+| 0.40 | 0.389 / 0.393 | 0.970 - 1.019 | 0.08 s | 0.12-0.14 s |
+| 0.30 | 0.282 / 0.287 | 0.934 - 1.039 | 0.08 s | 0.10-0.14 s |
+| 0.20 | 0.181 / 0.184 | 0.887 - 1.051 | 0.07 s | 0.11-0.13 s |
+
+(faulty-rotor column: PID / INDI flight)
+
+- **No false alarms**: zero covariance resets in 88 s of airborne time without a fault,
+  including the 3-2-1-1 excitation maneuvers at 70 deg/s with both controllers; estimates stayed
+  within 0.90-1.10.
+- Just after the fault, rotor 2 (diagonally opposite) dips for about a second: rotors 1 and 2
+  push yaw the same way, and the data separate them only as the vehicle rebalances.
+- For η ≤ 0.3 the vehicle spins at about 200 deg/s while it descends. The simple rate-damping
+  term then fits less well, and the healthy rotors' estimates spread by up to ±10 %. The
+  faulty rotor is still identified within 0.02.
+
+What this enables, and what is not done yet: the estimate is published but not yet used. Feeding
+it to the allocator, and deliberately giving up yaw when η falls below the hover throttle, is
+the obvious next experiment.
+
+## Running the experiments
 
 ```bash
 (cd PX4-Autopilot && make px4_sitl_default EXTERNAL_MODULES_LOCATION=$(pwd)/..)
@@ -226,8 +294,21 @@ RATE_CTRL=indi scripts/sih_flight.sh hover_indi
 RATE_CTRL=indi MANEUVER=scripts/maneuvers/excite.py scripts/sih_flight.sh excite_indi
 python3 scripts/compare_tracking.py runs/excite_pid/excite_pid.ulg runs/excite_indi/excite_indi.ulg --labels PID INDI
 python3 scripts/identify_effectiveness.py runs/excite_pid/excite_pid.ulg
+scripts/sweep_eff.sh                                   # 12 flights, about 13 min
+python3 scripts/fault_metrics.py
+python3 scripts/estimator_eval.py runs/eff0*/*.ulg runs/excite_*/*.ulg
 ```
 
+Host unit test of the estimator (needs only the PX4 source and a configured build for headers):
+
+```bash
+g++ -std=c++17 -O2 -I PX4-Autopilot/src/lib -I PX4-Autopilot/platforms/common/include \
+    -I PX4-Autopilot/build/px4_sitl_default -I src/modules/rotor_effectiveness_estimator \
+    tests/test_rotor_effectiveness_rls.cpp -o /tmp/test_rls && /tmp/test_rls
+```
+
+`sih_flight.sh` also starts `rotor_effectiveness_estimator` in every flight and adds
+`rotor_effectiveness` to the log (through `fs/etc/logging/logger_topics.txt` in the run folder).
 `RATE_CTRL=indi` starts `mc_indi_rate_control` and then stops `mc_rate_control`. The order
 matters: in SITL lockstep the simulator only advances once the control chain has produced
 actuator outputs, so stopping the PID first freezes simulated time.
@@ -237,10 +318,11 @@ actuator outputs, so stopping the PID first freezes simulated time.
 1. ✅ Environment, SIH test harness, logging, stock-PID fault baseline
 2. ✅ `mc_indi_rate_control`: baseline INDI, identified G, compared with PID
 3. ✅ Partial-fault SIH patch and severity sweep, PID vs INDI
-4. ⬜ RLS rotor-effectiveness identification with change-triggered covariance reset, new uORB topic
-5. ⬜ `standard_vtol`: faults in hover and during the forward transition
-6. ⬜ Unit tests (gtest), scripted scenarios, GitHub Actions running SITL
-7. ⬜ Write-up and upstream contributions
+4. ✅ Onboard RLS rotor-effectiveness estimation with change detection, new uORB topic
+5. ⬜ Use the estimate: allocator update and yaw relaxation below the hover throttle
+6. ⬜ `standard_vtol`: faults in hover and during the forward transition
+7. ⬜ CI: unit tests and a SITL fault scenario on GitHub Actions
+8. ⬜ Write-up and upstream contributions
 
 ## License
 

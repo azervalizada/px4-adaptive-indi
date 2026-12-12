@@ -32,28 +32,31 @@ INFO  [mavlink] mode: Onboard, data rate: 4000 B/s on udp port 14280 remote port
 INFO  [mavlink] mode: Gimbal, data rate: 400000 B/s on udp port 13030 remote port 13280
 INFO  [mavlink] mode: Custom, data rate: 400000 B/s on udp port 19450 remote port 19410
 INFO  [logger] logger started (mode=all)
+INFO  [logger] logging 1 topics from logger_topics.txt
 INFO  [logger] Max log file size: 1024 MiB
 INFO  [logger] Start file log (type: full)
-INFO  [logger] [logger] ./fs/log/2026-12-12/22_23_14.ulg	
-INFO  [logger] Opened full log file: ./fs/log/2026-12-12/22_23_14.ulg
+INFO  [logger] [logger] ./fs/log/2026-12-12/22_53_39.ulg	
+INFO  [logger] Opened full log file: ./fs/log/2026-12-12/22_53_39.ulg
 INFO  [mavlink] MAVLink only on localhost (set param MAV_{i}_BROADCAST = 1 to enable network)
 INFO  [mavlink] MAVLink only on localhost (set param MAV_{i}_BROADCAST = 1 to enable network)
 INFO  [mavlink] MAVLink only on localhost (set param MAV_{i}_BROADCAST = 1 to enable network)
-INFO  [px4] Startup script returned successfully
 INFO  [tone_alarm] home set
+INFO  [px4] Startup script returned successfully
 WARN  [health_and_arming_checks] Preflight Fail: no heading reference
 INFO  [commander] [32mReady for takeoff![0m
+INFO  [rotor_effectiveness_estimator] configured for 250 Hz
 INFO  [mc_indi_rate_control] filters configured for 250 Hz
 INFO  [commander] Armed by internal command	
 INFO  [tone_alarm] arming warning
 INFO  [navigator] Using default takeoff altitude: 5.0 m	
 INFO  [commander] Takeoff detected	
 WARN  [simulator_sih] motor 1 effectiveness 0.50
+WARN  [rotor_effectiveness_estimator] rotor effectiveness change detected, eta [0.97 0.98 1.02 1.02]
 INFO  [commander] Landing at current position	
 INFO  [commander] Landing detected	
 INFO  [commander] Disarmed by landing	
 INFO  [tone_alarm] notify neutral
-INFO  [logger] closed logfile, bytes written: 13762509
+INFO  [logger] closed logfile, bytes written: 13932903
 
 PX4 Exiting...
 Exiting NOW.

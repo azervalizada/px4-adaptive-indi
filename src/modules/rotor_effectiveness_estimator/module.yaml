@@ -1,0 +1,112 @@
+module_name: rotor_effectiveness_estimator
+parameters:
+- group: Rotor Effectiveness Estimator
+  definitions:
+    REE_B_ROLL:
+      description:
+        short: Roll acceleration per unit motor command
+        long: Magnitude of the roll angular acceleration one motor produces per unit command. Identify with scripts/identify_motor_effectiveness.py.
+      type: float
+      unit: rad/s^2
+      default: 41.6
+      min: 0.1
+      max: 1000
+      decimal: 1
+    REE_B_PITCH:
+      description:
+        short: Pitch acceleration per unit motor command
+        long: See REE_B_ROLL.
+      type: float
+      unit: rad/s^2
+      default: 42.2
+      min: 0.1
+      max: 1000
+      decimal: 1
+    REE_B_YAW:
+      description:
+        short: Yaw acceleration per unit motor command
+        long: See REE_B_ROLL.
+      type: float
+      unit: rad/s^2
+      default: 3.4
+      min: 0.01
+      max: 1000
+      decimal: 2
+    REE_K_THR:
+      description:
+        short: Specific force per unit motor command
+        long: Body-z specific force one motor produces per unit command (thrust over mass).
+      type: float
+      unit: m/s^2
+      default: 5.0
+      min: 0.1
+      max: 100
+      decimal: 3
+    REE_DRAG_Z:
+      description:
+        short: Vertical drag coefficient
+        long: Body-z drag per unit vertical speed and mass. Left out, it biases every estimate in climbs and descents.
+      type: float
+      unit: 1/s
+      default: 1.0
+      min: 0.0
+      max: 10
+      decimal: 2
+    REE_DAMP:
+      description:
+        short: Angular rate damping
+        long: Angular acceleration per unit body rate from rotor and airframe damping (negative).
+      type: float
+      unit: 1/s
+      default: -0.9
+      min: -20
+      max: 0
+      decimal: 2
+    REE_SIG_ALPHA:
+      description:
+        short: Angular acceleration noise
+        long: Standard deviation used to weight the rotation rows.
+      type: float
+      unit: rad/s^2
+      default: 0.5
+      min: 0.01
+      max: 10
+      decimal: 2
+    REE_SIG_ACC:
+      description:
+        short: Specific force noise
+        long: Standard deviation used to weight the thrust row.
+      type: float
+      unit: m/s^2
+      default: 0.2
+      min: 0.01
+      max: 10
+      decimal: 2
+    REE_FORGET:
+      description:
+        short: RLS forgetting factor
+        long: Per sample. 0.998 at 250 Hz forgets with a 2 s time constant.
+      type: float
+      default: 0.998
+      min: 0.9
+      max: 1.0
+      decimal: 4
+    REE_NIS_THR:
+      description:
+        short: Change detector threshold
+        long: Low-passed normalized innovation squared above which the covariance is reset (a new fault). About 4 when the model fits.
+      type: float
+      default: 20.0
+      min: 1
+      max: 1000
+      decimal: 1
+    REE_ACT_TAU:
+      description:
+        short: Actuator time constant
+        long: First-order rotor response used to filter the motor commands.
+      type: float
+      unit: s
+      default: 0.05
+      min: 0.0
+      max: 0.3
+      decimal: 3
