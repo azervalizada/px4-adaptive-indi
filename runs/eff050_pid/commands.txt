@@ -1,0 +1,7 @@
++ commander takeoff
++ param set SIH_MOT_FAIL_EFF 0.5
+  SIH_MOT_FAIL_EFF: curr: 1.0000 -> new: 0.5000
++ param set SIH_MOT_FAIL_ID 1
+  SIH_MOT_FAIL_ID: curr: 0 -> new: 1
++ commander land
++ commander disarm -f

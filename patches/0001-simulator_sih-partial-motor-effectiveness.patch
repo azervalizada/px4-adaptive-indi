@@ -1,0 +1,89 @@
+diff --git a/src/modules/simulation/simulator_sih/sih.cpp b/src/modules/simulation/simulator_sih/sih.cpp
+index ab5e6128..a8490ea3 100644
+--- a/src/modules/simulation/simulator_sih/sih.cpp
++++ b/src/modules/simulation/simulator_sih/sih.cpp
+@@ -481,6 +481,18 @@ void Sih::parameters_updated()
+ 
+ 	_T_TAU = _param_sih_t_tau.get();
+ 
++	const int eff_motor_index = _param_sih_mot_fail_id.get() - 1;
++	const float eff_motor_value = math::constrain(_param_sih_mot_fail_eff.get(), 0.f, 1.f);
++
++	if (eff_motor_index != _eff_motor_index || fabsf(eff_motor_value - _eff_motor_value) > FLT_EPSILON) {
++		_eff_motor_index = eff_motor_index;
++		_eff_motor_value = eff_motor_value;
++
++		if (_eff_motor_index >= 0) {
++			PX4_WARN("motor %d effectiveness %.2f", _eff_motor_index + 1, (double)_eff_motor_value);
++		}
++	}
++
+ 	_v_wind_N = Vector3f(_param_sih_wind_n.get(), _param_sih_wind_e.get(), 0.f);
+ }
+ 
+@@ -503,6 +515,11 @@ void Sih::read_motors(const float dt)
+ 
+ 				} else {
+ 					float u_sp = actuators_out.output[i];
++
++					if (motor_index >= 0 && motor_index == _eff_motor_index) {
++						u_sp *= _eff_motor_value; // partial loss of effectiveness (SIH_MOT_FAIL_ID/EFF)
++					}
++
+ 					_u[i] = _u[i] + dt / _T_TAU * (u_sp - _u[i]); // first order transfer function with time constant tau
+ 				}
+ 			}
+diff --git a/src/modules/simulation/simulator_sih/sih.hpp b/src/modules/simulation/simulator_sih/sih.hpp
+index 2be91ce4..c8586c1f 100644
+--- a/src/modules/simulation/simulator_sih/sih.hpp
++++ b/src/modules/simulation/simulator_sih/sih.hpp
+@@ -160,6 +160,8 @@ private:
+ 	bool _distance_sensor_blocked{false};
+ 	bool _optical_flow_blocked{false};
+ 	uint16_t _stuck_motor_mask{0};
++	int _eff_motor_index{-1};      // 0-based motor index with reduced effectiveness, -1 for none
++	float _eff_motor_value{1.f};
+ 
+ 	// hard constants
+ 	static constexpr uint16_t NUM_ACTUATORS_MAX = 9;
+@@ -415,6 +417,8 @@ private:
+ 		(ParamFloat<px4::params::SIH_OF_NOISE>) _param_sih_of_noise,
+ 		(ParamFloat<px4::params::SIH_OF_H_MAX>) _param_sih_of_h_max,
+ 		(ParamFloat<px4::params::SIH_T_TAU>) _param_sih_t_tau,
++		(ParamInt<px4::params::SIH_MOT_FAIL_ID>) _param_sih_mot_fail_id,
++		(ParamFloat<px4::params::SIH_MOT_FAIL_EFF>) _param_sih_mot_fail_eff,
+ 		// forward propeller
+ 		(ParamFloat<px4::params::SIH_F_T_MAX>) _param_sih_f_t_max,
+ 		(ParamFloat<px4::params::SIH_F_Q_MAX>) _param_sih_f_q_max,
+diff --git a/src/modules/simulation/simulator_sih/sih_params.yaml b/src/modules/simulation/simulator_sih/sih_params.yaml
+index 0588da5b..868c075b 100644
+--- a/src/modules/simulation/simulator_sih/sih_params.yaml
++++ b/src/modules/simulation/simulator_sih/sih_params.yaml
+@@ -333,6 +333,27 @@ parameters:
+       type: float
+       default: 0.05
+       unit: s
++    SIH_MOT_FAIL_ID:
++      description:
++        short: Motor with reduced effectiveness
++        long: Motor index (1-based, as for the failure command) whose output is scaled by
++          SIH_MOT_FAIL_EFF, to simulate a partial loss of thrust that the autopilot is not
++          told about (damaged propeller, degraded motor or ESC). 0 disables it.
++      type: int32
++      default: 0
++      min: 0
++      max: 8
++    SIH_MOT_FAIL_EFF:
++      description:
++        short: Effectiveness of the motor in SIH_MOT_FAIL_ID
++        long: Fraction of the commanded output the motor delivers (1 = healthy, 0 = no
++          output). Thrust and reaction torque scale with it, as does the reported RPM.
++      type: float
++      default: 1.0
++      min: 0.0
++      max: 1.0
++      decimal: 2
++      increment: 0.05
+     SIH_VEHICLE_TYPE:
+       description:
+         short: Vehicle type

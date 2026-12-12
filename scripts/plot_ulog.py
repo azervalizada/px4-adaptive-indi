@@ -69,7 +69,7 @@ def main():
                 ax[4].plot(te, esc[f"esc[{i}].esc_rpm"], color=c, alpha=0.4 + 0.15 * i, lw=0.8)
 
         for msg in u.logged_messages:
-            if "Injected" in msg.message:
+            if "Injected" in msg.message or "effectiveness" in msg.message:
                 for axx in ax:
                     axx.axvline((msg.timestamp - t0) * 1e-6, color=c, ls="-.", lw=1)
 

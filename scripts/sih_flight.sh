@@ -2,11 +2,17 @@
 # Headless PX4 SIH test flight: takeoff, hover, optional maneuver, optional rotor fault, landing.
 # Usage:
 #   scripts/sih_flight.sh <run_name> [fault_type] [motor] [fault_delay_s]
-#   fault_type: none | wrong | off | stuck   (default: none; only 'stuck' takes effect in SIH)
+#   fault_type: none | stuck | wrong | off | eff   (default: none)
+#     stuck  rotor commanded but no thrust (SIH)
+#     wrong  output stopped by the allocator without telling it (needs PX4_PARAM_CA_FAILURE_MODE>=1)
+#     off    detected failure, allocator reconfigures (needs PX4_PARAM_CA_FAILURE_MODE>=1)
+#     eff    partial loss: the motor delivers FAULT_EFF of its command, undetected
+#            (needs patches/0001-simulator_sih-partial-motor-effectiveness.patch)
 # Environment:
 #   AIRFRAME   10040 sihsim_quadx (default), 10043 sihsim_standard_vtol
 #   MANEUVER   python script run after the hover has settled (e.g. scripts/maneuvers/excite.py)
 #   RATE_CTRL  pid (default) | indi     which multicopter rate controller runs
+#   FAULT_EFF  remaining effectiveness for fault_type eff (default 0.5)
 #   PX4_BUILD  PX4 build dir (default ./PX4-Autopilot/build/px4_sitl_default)
 #   PX4_PARAM_<NAME>=<value>   extra parameter overrides, applied at boot
 # Examples:
@@ -62,7 +68,12 @@ if [ -n "${MANEUVER:-}" ]; then
 fi
 if [ "$FAIL" != "none" ]; then
   sleep "$((T_FAIL > 12 ? T_FAIL - 12 : 0))"
-  c failure motor "$FAIL" -i "$MOTOR"
+  if [ "$FAIL" = eff ]; then
+    c param set SIH_MOT_FAIL_EFF "${FAULT_EFF:-0.5}"
+    c param set SIH_MOT_FAIL_ID "$MOTOR"
+  else
+    c failure motor "$FAIL" -i "$MOTOR"
+  fi
   sleep 10
 fi
 c commander land

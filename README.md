@@ -8,9 +8,9 @@ software-in-the-loop (SIH) on a quadrotor and a standard VTOL (quadplane).
 > ideas, not the code behind any publication. Results here are from PX4 SITL and are
 > not reported in, or taken from, the author's research paper on the same topic.
 
-**Status:** steps 1-2 of 7 done: SITL test harness, and an INDI rate controller running in
-PX4 that matches the stock PID's rate tracking. Next: partial rotor faults and online
-identification.
+**Status:** steps 1-3 of 7 done. An INDI rate controller runs in PX4, matches the stock PID's
+rate tracking, and under an undetected partial rotor fault halves the peak tilt and cuts
+the position excursion by 5x. Next: online identification of the faulty rotor.
 
 ## Why
 
@@ -24,25 +24,29 @@ project adds:
    change-triggered covariance reset), published on its own uORB topic;
 3. scripted, reproducible SITL fault scenarios with ULog-based evaluation.
 
-## First result: stock PX4 under an undetected rotor failure
+## Headline result
 
-![Stock PX4 PID, hover at 5 m, rotor 1 stuck at t≈26 s](figures/01_pid_hover_vs_motor1_stuck.png)
+![Partial rotor-fault sweep, stock PID vs INDI](figures/04_partial_fault_sweep.png)
 
-PX4 `sihsim_quadx`, stock PID rate controller, 5 m hover. At t≈26 s rotor 1 is failed
-with `failure motor stuck -i 1` (commanded, but produces no thrust). The vehicle rolls
-to about 125° within roughly one second and falls from 5 m. The allocator is unaware
-of the failure and saturates rotor 1's command at 1.0. This is the baseline the INDI and
-RLS modules are compared against.
+One rotor silently loses part of its thrust in hover (PX4 SIH quadrotor). With the INDI rate
+controller from this repository the peak tilt is halved and the position excursion is 5x
+smaller than with PX4's stock PID, without any knowledge of the fault. Below η ≈ 0.5 no
+rate controller can keep the vehicle airborne in this configuration; the reason, and what
+it takes to go further, are in [Partial rotor faults](#partial-rotor-faults-step-3).
 
 ## Repository layout
 
 ```
 src/modules/mc_indi_rate_control/   the INDI rate controller (PX4 external module)
+patches/                            small PX4 patch: partial rotor effectiveness in SIH
+results/                            metrics tables (CSV)
 scripts/
   sih_flight.sh               headless SIH flight: takeoff → hover → (maneuver) → (fault) → land
   maneuvers/excite.py         3-2-1-1 body-rate excitation in offboard mode
   identify_effectiveness.py   G and actuator time constant from a ULog
   compare_tracking.py         rate-tracking comparison of two controllers
+  sweep_eff.sh                partial-fault sweep, PID and INDI
+  fault_metrics.py            metrics and summary figure of the sweep
   plot_ulog.py                overview plots from one or more ULogs
 runs/             console output and command transcript of each flight (ULogs not committed)
 figures/          plots
@@ -58,6 +62,7 @@ git clone https://github.com/azervalizada/px4-adaptive-indi.git
 cd px4-adaptive-indi
 git clone --recurse-submodules https://github.com/PX4/PX4-Autopilot.git
 (cd PX4-Autopilot && git checkout 1b9faa6b && git submodule update --init --recursive)
+git -C PX4-Autopilot apply ../patches/0001-simulator_sih-partial-motor-effectiveness.patch
 pip install -r PX4-Autopilot/Tools/setup/requirements.txt pyulog
 sudo apt install ccache
 (cd PX4-Autopilot && DONT_RUN=1 make px4_sitl_default)
@@ -79,18 +84,21 @@ python3 scripts/plot_ulog.py runs/hover_baseline/hover_baseline.ulg \
         runs/motor1_stuck_pid/motor1_stuck_pid.ulg -o figures/compare.png
 ```
 
-## Fault injection in SIH: what actually takes effect
+## Fault injection in SIH
 
-| command | effect in SIH |
-|---|---|
-| `failure motor stuck -i N` | **applied**: rotor is commanded but gives zero thrust, ESC reports 0 RPM (`simulator_sih/sih.cpp`, `read_motors()`) |
-| `failure motor wrong -i N` | accepted, but **no effect** in SIH (motor command and RPM unchanged in the log) |
-| `failure motor off -i N` | detected failure: reported to the allocator, handled per `CA_FAILURE_MODE` |
+| fault | how | effect |
+|---|---|---|
+| rotor stuck | `failure motor stuck -i N` | rotor commanded but gives zero thrust, ESC reports 0 RPM; not reported to the allocator |
+| rotor stopped, undetected | `failure motor wrong -i N` with `CA_FAILURE_MODE` ≥ 1 | the allocator stops that output without removing it from the allocation |
+| rotor failed, detected | `failure motor off -i N` with `CA_FAILURE_MODE` ≥ 1 | reported as failed; the allocator reconfigures |
+| **partial loss, undetected** | `param set SIH_MOT_FAIL_EFF η` then `param set SIH_MOT_FAIL_ID N` | rotor delivers a fraction η of its command; **added by this project** |
 
-Partial loss of effectiveness (a rotor producing only a fraction η of its nominal thrust)
-is not available in PX4. It would go into `read_motors()` in `simulator_sih/sih.cpp`,
-next to the stuck-motor mask, as a per-motor scale on `_u[i]`. That is a small change and
-a candidate for an upstream PR.
+The last row is
+[`patches/0001-simulator_sih-partial-motor-effectiveness.patch`](patches/0001-simulator_sih-partial-motor-effectiveness.patch)
+(42 lines in `simulator_sih`). PX4 has no way to simulate a partially effective rotor, which is
+the realistic case for a damaged propeller or a degraded motor or ESC, and the case adaptive
+control is for. SIH logs `motor N effectiveness η` when it takes effect, which marks the fault
+time in the ULog. Planned as an upstream PR.
 
 ## The INDI rate controller (`src/modules/mc_indi_rate_control`)
 
@@ -175,6 +183,41 @@ be controlled at the same time; surviving requires giving up yaw (spinning fligh
 benefit of INDI and of online identification is for *partial* faults and model errors,
 which are steps 3-4.
 
+### Partial rotor faults (step 3)
+
+Hover at 5 m, then rotor 1 silently drops to a fraction η of its command
+(`scripts/sweep_eff.sh`). Nothing tells PX4 about it. Metrics over the next 10 s
+(`scripts/fault_metrics.py`, table in [`results/partial_fault_sweep.csv`](results/partial_fault_sweep.csv)):
+
+![Partial rotor-fault sweep, stock PID vs INDI](figures/04_partial_fault_sweep.png)
+
+| η | | peak tilt [deg] | altitude loss [m] | peak horizontal dev. [m] | outcome |
+|---|---|---|---|---|---|
+| 0.7 | PID | 5.5 | 0.13 | 0.26 | holds |
+| | **INDI** | **2.3** | 0.13 | **0.11** | holds |
+| 0.5 | PID | 11.5 | 0.70 | 0.61 | holds |
+| | **INDI** | **5.1** | **0.32** | **0.12** | holds |
+| 0.4 | PID | 16.0 | to ground | 0.71 | descends, 1.8 m/s |
+| | INDI | 7.0 | to ground | 0.11 | descends level, 1.8 m/s |
+| 0.2 | PID | 23.6 | to ground | 0.94 | descends spinning, 4.1 m/s |
+| | INDI | 10.4 | to ground | 0.15 | descends spinning, 4.1 m/s |
+
+![η = 0.5, stock PID vs INDI](figures/05_eta050_pid_vs_indi.png)
+
+- **While the vehicle can hold altitude (η ≥ 0.5), INDI halves the peak tilt and keeps the
+  position excursion 5x smaller**, with no knowledge of the fault and no gain changes. The PID
+  needs its integrator to wind up before it cancels the new torque imbalance; INDI sees the
+  imbalance at once as a difference between commanded and measured angular acceleration.
+- **Below η ≈ 0.5 neither controller can stay airborne, and that is physics, not tuning.** In
+  this quad model, holding roll, pitch *and* yaw torque at zero forces all four rotors to give
+  the same thrust. Each is then capped by the weak rotor's η, so the vehicle can only hover while
+  η exceeds the hover throttle (0.50 here). The measured boundary falls exactly there. Below it
+  the allocator gives up yaw first (spinning at about 200 deg/s for η ≤ 0.3) and the vehicle
+  descends. INDI still keeps it level (7-10° against 16-24°) and on the spot.
+- What would extend the boundary is **deliberately giving up yaw**: let the vehicle spin and
+  use the freed thrust to hold altitude. That needs to know *which* rotor is weak and *how weak*,
+  which is what the online identification in step 4 provides.
+
 ### Running it
 
 ```bash
@@ -193,7 +236,7 @@ actuator outputs, so stopping the PID first freezes simulated time.
 
 1. ✅ Environment, SIH test harness, logging, stock-PID fault baseline
 2. ✅ `mc_indi_rate_control`: baseline INDI, identified G, compared with PID
-3. ⬜ Fault scenarios (`stuck`, plus a SIH patch for partial effectiveness η)
+3. ✅ Partial-fault SIH patch and severity sweep, PID vs INDI
 4. ⬜ RLS rotor-effectiveness identification with change-triggered covariance reset, new uORB topic
 5. ⬜ `standard_vtol`: faults in hover and during the forward transition
 6. ⬜ Unit tests (gtest), scripted scenarios, GitHub Actions running SITL
