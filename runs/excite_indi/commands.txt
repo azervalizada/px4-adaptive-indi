@@ -1,0 +1,12 @@
++ mc_indi_rate_control start
++ mc_rate_control stop
++ mc_indi_rate_control status
+INFO  [mc_indi_rate_control] loop rate 250 Hz, tau_f [0.000 0.000 0.000], alpha_ref [0.00 0.00 0.00]
+mc_indi_rate_control: cycle: 742 events, 0us elapsed, 0.00us avg, min 0us max 0us 0.000us rms
++ commander takeoff
++ maneuver scripts/maneuvers/excite.py
+excite: hover thrust ~ 0.496
+excite: done
++ commander mode auto:loiter
++ commander land
++ commander disarm -f

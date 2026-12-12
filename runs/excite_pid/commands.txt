@@ -1,0 +1,7 @@
++ commander takeoff
++ maneuver scripts/maneuvers/excite.py
+excite: hover thrust ~ 0.496
+excite: done
++ commander mode auto:loiter
++ commander land
++ commander disarm -f

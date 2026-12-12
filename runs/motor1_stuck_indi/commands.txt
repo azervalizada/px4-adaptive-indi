@@ -1,0 +1,10 @@
++ mc_indi_rate_control start
++ mc_rate_control stop
++ mc_indi_rate_control status
+INFO  [mc_indi_rate_control] loop rate 250 Hz, tau_f [0.000 0.000 0.000], alpha_ref [0.00 0.00 0.00]
+mc_indi_rate_control: cycle: 742 events, 0us elapsed, 0.00us avg, min 0us max 0us 0.000us rms
++ commander takeoff
++ failure motor stuck -i 1
+WARN  [failure] inject failure unit: motor (101), type: stuck (2), instance: 1
++ commander land
++ commander disarm -f

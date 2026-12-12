@@ -8,8 +8,9 @@ software-in-the-loop (SIH) on a quadrotor and a standard VTOL (quadplane).
 > ideas, not the code behind any publication. Results here are from PX4 SITL and are
 > not reported in, or taken from, the author's research paper on the same topic.
 
-**Status:** step 1 of 7 done (environment, test harness, stock-PX4 fault baseline).
-The INDI module is next.
+**Status:** steps 1-2 of 7 done: SITL test harness, and an INDI rate controller running in
+PX4 that matches the stock PID's rate tracking. Next: partial rotor faults and online
+identification.
 
 ## Why
 
@@ -36,9 +37,13 @@ RLS modules are compared against.
 ## Repository layout
 
 ```
+src/modules/mc_indi_rate_control/   the INDI rate controller (PX4 external module)
 scripts/
-  sih_flight.sh   headless SIH flight: takeoff → hover → (fault) → land, saves the ULog
-  plot_ulog.py    comparison plots from one or more ULogs
+  sih_flight.sh               headless SIH flight: takeoff → hover → (maneuver) → (fault) → land
+  maneuvers/excite.py         3-2-1-1 body-rate excitation in offboard mode
+  identify_effectiveness.py   G and actuator time constant from a ULog
+  compare_tracking.py         rate-tracking comparison of two controllers
+  plot_ulog.py                overview plots from one or more ULogs
 runs/             console output and command transcript of each flight (ULogs not committed)
 figures/          plots
 ```
@@ -87,44 +92,107 @@ is not available in PX4. It would go into `read_motors()` in `simulator_sih/sih.
 next to the stuck-motor mask, as a per-motor scale on `_u[i]`. That is a small change and
 a candidate for an upstream PR.
 
-## Where the INDI module plugs in
+## The INDI rate controller (`src/modules/mc_indi_rate_control`)
 
-Multicopter data flow:
+A drop-in replacement for PX4's `mc_rate_control`: same inputs (`vehicle_rates_setpoint`,
+`vehicle_angular_velocity`) and outputs (`vehicle_torque_setpoint`, `vehicle_thrust_setpoint`),
+built as an out-of-tree module so the PX4 source stays untouched.
 
 ```
-mc_att_control ──vehicle_rates_setpoint──▶ mc_rate_control (PID) ──vehicle_torque_setpoint──▶
-control_allocator ──actuator_motors──▶ output driver / SIH        vehicle_thrust_setpoint
+mc_att_control ──vehicle_rates_setpoint──▶ mc_indi_rate_control ──vehicle_torque_setpoint──▶
+control_allocator ──actuator_motors──▶ output driver / SIH
 ```
 
-- `mc_rate_control` runs on every new `vehicle_angular_velocity` sample. That message
-  carries both `xyz` (gyro) and `xyz_derivative` (angular acceleration, filtered with
-  `IMU_DGYRO_CUTOFF`), so the signal INDI needs is already there.
-- Output is normalized torque in [-1, 1] on `vehicle_torque_setpoint`
-  (`vehicle_torque_setpoint_virtual_mc` for VTOL).
-- Saturation feedback comes from `control_allocator_status.unallocated_torque`.
-- Started from `ROMFS/px4fmu_common/init.d/rc.mc_apps`.
+Torque-level INDI, per axis:
 
-**Plan.** A module `mc_indi_rate_control` with the same input and output topics as
-`mc_rate_control`, doing INDI at torque level:
+    tau_cmd = tau_f + G⁻¹ (alpha_ref − alpha_f),    alpha_ref = K (omega_sp − omega)
 
-    τ_cmd = τ_f + G⁻¹ (α_ref − α_f),    α_ref = K (ω_sp − ω)
+- **alpha_f** is PX4's own angular acceleration (`vehicle_angular_velocity.xyz_derivative`):
+  the gyro after the `IMU_GYRO_CUTOFF` 2nd-order low-pass, differentiated, then the
+  `IMU_DGYRO_CUTOFF` 1st-order low-pass.
+- **tau_f** is the torque actually applied (last command minus the allocator's
+  `unallocated_torque`), passed through a first-order actuator model and through the
+  *same* two filters, so both sides of the increment carry the same delay.
+- **Yaw**: PX4's normalized yaw torque has small effectiveness, so G⁻¹ turns acceleration
+  noise into motor chatter. An extra low-pass (`INDI_YAW_CUTOFF`, 3 Hz) is applied to both
+  alpha_f and tau_f on yaw only. It cut yaw torque noise from 0.033 to 0.006.
+- No integrator: steady offsets are absorbed by the increment itself.
+- The math is in a header-only class, [`IndiRateCore.hpp`](src/modules/mc_indi_rate_control/IndiRateCore.hpp),
+  with no PX4 dependency beyond `matrix` and the filters, so it can be unit tested on the host.
 
-where τ_f is the previously applied torque passed through the **same** filter as the
-measured angular acceleration α_f. Under saturation τ_f should be the torque the
-allocator actually achieved (setpoint minus `unallocated_torque`). A parameter switches
-back to the PID.
+| parameter | default | meaning |
+|---|---|---|
+| `INDI_K_ROLL/PITCH/YAW` | 15 / 15 / 5 1/s | rate-error to reference-acceleration gain |
+| `INDI_G_ROLL/PITCH/YAW` | 118 / 120 / 13.5 rad/s² | control effectiveness (identified, see below) |
+| `INDI_ACT_TAU` | 0.05 s | actuator time constant (identified) |
+| `INDI_YAW_CUTOFF` | 3 Hz | extra yaw low-pass on both sides of the increment |
 
-The module lives in this repository and is built with PX4's external-module support,
-so the PX4 source stays untouched:
+With a first-order actuator the closed rate loop has damping ratio
+ζ = 1 / (2√(K·τ_act)). K = 15 gives ζ ≈ 0.58; K = 25 was tried and overshot by about 25 %,
+as that formula predicts (ζ ≈ 0.45).
+
+### Identifying G and the actuator time constant
+
+`scripts/identify_effectiveness.py` fits, per axis, alpha = G·tau_f + D·omega_f + c on an
+excitation flight (`scripts/maneuvers/excite.py`: 3-2-1-1 body-rate inputs in offboard mode,
+logged at full rate with `SDLOG_PROFILE` system-identification bit). tau_f goes through the
+same filter chain as the module uses; the actuator time constant is scanned.
+
+| | roll | pitch | yaw |
+|---|---|---|---|
+| G [rad/s² per unit torque] | 117.6 | 119.5 | 13.5 |
+| R² | 0.97 | 0.97 | 0.41 |
+
+The best actuator time constant was **0.050 s, equal to SIH's true `SIH_T_TAU`**, which checks
+both the method and the filter replication. Hover alone was not enough (R² ≈ 0.15): it has
+too little excitation. Yaw stays poorly identified because its torque is small next to the
+noise; INDI tolerates moderate G errors, which step 3 will test.
+
+### Results
+
+**Rate tracking** (3-2-1-1 inputs, 70 deg/s roll/pitch, 46 deg/s yaw):
+
+![Rate tracking, stock PID vs INDI](figures/02_rate_tracking_pid_vs_indi.png)
+
+| RMS rate error [deg/s] | roll | pitch | yaw |
+|---|---|---|---|
+| stock PID | 43.3 | 43.1 | 33.8 |
+| INDI | 45.7 | 45.4 | 31.3 |
+
+INDI matches the tuned stock PID with a single physically meaningful gain per axis and no
+integrator; it is better on yaw. Most of the remaining error on these step inputs is the
+actuator lag that no rate controller can remove. Hover torque noise is about twice the
+PID's on roll/pitch (0.0045 vs 0.0022 normalized), the usual price of feeding back
+measured acceleration.
+
+**Complete loss of one rotor** (rotor 1 `stuck` in hover at 5 m):
+
+![Rotor loss, stock PID vs INDI](figures/03_rotor_loss_pid_vs_indi.png)
+
+Both controllers lose the vehicle: it hits the ground 1.34 s (PID) and 1.32 s (INDI) after
+the fault. This is expected. With one of four rotors gone, roll, pitch and yaw can no longer
+be controlled at the same time; surviving requires giving up yaw (spinning flight). The
+benefit of INDI and of online identification is for *partial* faults and model errors,
+which are steps 3-4.
+
+### Running it
 
 ```bash
-make px4_sitl_default EXTERNAL_MODULES_LOCATION=$(pwd)/../modules
+(cd PX4-Autopilot && make px4_sitl_default EXTERNAL_MODULES_LOCATION=$(pwd)/..)
+RATE_CTRL=indi scripts/sih_flight.sh hover_indi
+RATE_CTRL=indi MANEUVER=scripts/maneuvers/excite.py scripts/sih_flight.sh excite_indi
+python3 scripts/compare_tracking.py runs/excite_pid/excite_pid.ulg runs/excite_indi/excite_indi.ulg --labels PID INDI
+python3 scripts/identify_effectiveness.py runs/excite_pid/excite_pid.ulg
 ```
+
+`RATE_CTRL=indi` starts `mc_indi_rate_control` and then stops `mc_rate_control`. The order
+matters: in SITL lockstep the simulator only advances once the control chain has produced
+actuator outputs, so stopping the PID first freezes simulated time.
 
 ## Roadmap
 
 1. ✅ Environment, SIH test harness, logging, stock-PID fault baseline
-2. ⬜ `mc_indi_rate_control`: baseline INDI, compared with PID in hover and step tests
+2. ✅ `mc_indi_rate_control`: baseline INDI, identified G, compared with PID
 3. ⬜ Fault scenarios (`stuck`, plus a SIH patch for partial effectiveness η)
 4. ⬜ RLS rotor-effectiveness identification with change-triggered covariance reset, new uORB topic
 5. ⬜ `standard_vtol`: faults in hover and during the forward transition

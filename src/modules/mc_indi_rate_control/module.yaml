@@ -1,0 +1,97 @@
+module_name: mc_indi_rate_control
+parameters:
+- group: Multicopter INDI Rate Control
+  definitions:
+    INDI_K_ROLL:
+      description:
+        short: INDI roll rate gain
+        long: Reference angular acceleration per unit rate error, alpha_ref = K (omega_sp - omega).
+          With a first-order actuator of time constant INDI_ACT_TAU the closed rate loop has
+          damping ratio 1 / (2 sqrt(K INDI_ACT_TAU)); 15 with 0.05 s gives about 0.58.
+      type: float
+      unit: 1/s
+      default: 15.0
+      min: 0.5
+      max: 60.0
+      decimal: 1
+      increment: 0.5
+    INDI_K_PITCH:
+      description:
+        short: INDI pitch rate gain
+        long: See INDI_K_ROLL.
+      type: float
+      unit: 1/s
+      default: 15.0
+      min: 0.5
+      max: 60.0
+      decimal: 1
+      increment: 0.5
+    INDI_K_YAW:
+      description:
+        short: INDI yaw rate gain
+        long: See INDI_K_ROLL.
+      type: float
+      unit: 1/s
+      default: 5.0
+      min: 0.5
+      max: 30.0
+      decimal: 1
+      increment: 0.5
+    INDI_G_ROLL:
+      description:
+        short: INDI roll control effectiveness
+        long: Angular acceleration per unit of normalized roll torque. Identify it from a log
+          with scripts/identify_effectiveness.py. Default identified on sihsim_quadx.
+      type: float
+      unit: rad/s^2
+      default: 118.0
+      min: 1.0
+      max: 5000.0
+      decimal: 1
+      increment: 1.0
+    INDI_G_PITCH:
+      description:
+        short: INDI pitch control effectiveness
+        long: See INDI_G_ROLL.
+      type: float
+      unit: rad/s^2
+      default: 120.0
+      min: 1.0
+      max: 5000.0
+      decimal: 1
+      increment: 1.0
+    INDI_G_YAW:
+      description:
+        short: INDI yaw control effectiveness
+        long: See INDI_G_ROLL.
+      type: float
+      unit: rad/s^2
+      default: 13.5
+      min: 0.1
+      max: 5000.0
+      decimal: 1
+      increment: 0.5
+    INDI_ACT_TAU:
+      description:
+        short: INDI actuator time constant
+        long: First-order model of the rotor response used to filter the applied torque.
+          0 disables the actuator model.
+      type: float
+      unit: s
+      default: 0.05
+      min: 0.0
+      max: 0.3
+      decimal: 3
+      increment: 0.005
+    INDI_YAW_CUTOFF:
+      description:
+        short: INDI yaw low-pass cutoff
+        long: Extra low-pass applied to both the yaw angular acceleration and the yaw filtered
+          torque. Reduces motor chatter when the yaw effectiveness is small. 0 disables it.
+      type: float
+      unit: Hz
+      default: 3.0
+      min: 0.0
+      max: 100.0
+      decimal: 1
+      increment: 0.5
