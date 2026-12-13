@@ -38,41 +38,41 @@ def main():
     for path in a.logs:
         u = ULog(path)
         lbl = os.path.splitext(os.path.basename(path))[0]
-        t0 = u.start_timestamp
+        t0 = float(u.start_timestamp)
         lp = topic(u, "vehicle_local_position")
-        t = (lp["timestamp"] - t0) * 1e-6
+        t = (lp["timestamp"].astype(float) - t0) * 1e-6
         line, = ax[0].plot(t, -lp["z"], label=lbl)
         c = line.get_color()
 
         att = topic(u, "vehicle_attitude")
-        ta = (att["timestamp"] - t0) * 1e-6
+        ta = (att["timestamp"].astype(float) - t0) * 1e-6
         r, p = quat_to_rp(att["q[0]"], att["q[1]"], att["q[2]"], att["q[3]"])
         ax[1].plot(ta, r, color=c, label=f"{lbl} roll")
         ax[1].plot(ta, p, color=c, ls="--", label=f"{lbl} pitch")
 
         av = topic(u, "vehicle_angular_velocity")
         sp = topic(u, "vehicle_rates_setpoint")
-        tv = (av["timestamp"] - t0) * 1e-6
+        tv = (av["timestamp"].astype(float) - t0) * 1e-6
         ax[2].plot(tv, np.degrees(av["xyz[0]"]), color=c, lw=0.8, label=f"{lbl} p")
         if sp is not None:
-            ax[2].plot((sp["timestamp"] - t0) * 1e-6, np.degrees(sp["roll"]), color=c, ls=":", lw=0.8,
+            ax[2].plot((sp["timestamp"].astype(float) - t0) * 1e-6, np.degrees(sp["roll"]), color=c, ls=":", lw=0.8,
                        label=f"{lbl} p_sp")
 
         m = topic(u, "actuator_motors")
-        tm = (m["timestamp"] - t0) * 1e-6
+        tm = (m["timestamp"].astype(float) - t0) * 1e-6
         for i in range(4):
             ax[3].plot(tm, m[f"control[{i}]"], color=c, alpha=0.4 + 0.15 * i, lw=0.8)
 
         esc = topic(u, "esc_status")
         if esc is not None:
-            te = (esc["timestamp"] - t0) * 1e-6
+            te = (esc["timestamp"].astype(float) - t0) * 1e-6
             for i in range(4):
                 ax[4].plot(te, esc[f"esc[{i}].esc_rpm"], color=c, alpha=0.4 + 0.15 * i, lw=0.8)
 
         for msg in u.logged_messages:
             if "Injected" in msg.message or re.search(r"(^|\] )motor \d effectiveness", msg.message):
                 for axx in ax:
-                    axx.axvline((msg.timestamp - t0) * 1e-6, color=c, ls="-.", lw=1)
+                    axx.axvline((float(msg.timestamp) - t0) * 1e-6, color=c, ls="-.", lw=1)
 
     ax[0].set_ylabel("altitude [m]")
     ax[1].set_ylabel("roll/pitch [deg]")

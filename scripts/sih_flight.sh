@@ -13,6 +13,8 @@
 #   MANEUVER   python script run after the hover has settled (e.g. scripts/maneuvers/excite.py)
 #   RATE_CTRL  pid (default) | indi     which multicopter rate controller runs
 #   FAULT_EFF  remaining effectiveness for fault_type eff (default 0.5)
+#   ALLOC      px4 (default, control_allocator) | fta (fault_tolerant_allocator; with
+#              PX4_PARAM_FTA_USE_EST=0 it assumes healthy rotors)
 #   PX4_BUILD  PX4 build dir (default ./PX4-Autopilot/build/px4_sitl_default)
 #   PX4_PARAM_<NAME>=<value>   extra parameter overrides, applied at boot
 # Examples:
@@ -63,6 +65,12 @@ if [ "$RATE_CTRL" = indi ]; then           # swap the rate controller (needs the
   c mc_rate_control stop
   sleep 2
   c mc_indi_rate_control status
+fi
+if [ "${ALLOC:-px4}" = fta ]; then           # same lockstep rule: start the new one first
+  c fault_tolerant_allocator start
+  sleep 1
+  c control_allocator stop
+  sleep 2
 fi
 
 c commander takeoff

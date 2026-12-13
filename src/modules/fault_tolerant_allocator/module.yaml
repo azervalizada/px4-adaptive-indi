@@ -1,0 +1,11 @@
+module_name: fault_tolerant_allocator
+parameters:
+- group: Fault-Tolerant Allocator
+  definitions:
+    FTA_USE_EST:
+      description:
+        short: Use the rotor-effectiveness estimate
+        long: 1 uses rotor_effectiveness (from rotor_effectiveness_estimator) in the allocation;
+          0 assumes all rotors healthy, which isolates the effect of the allocation priorities.
+      type: boolean
+      default: 1

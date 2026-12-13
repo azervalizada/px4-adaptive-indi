@@ -3,5 +3,6 @@
 set(config_module_list_external
 	modules/mc_indi_rate_control
 	modules/rotor_effectiveness_estimator
+	modules/fault_tolerant_allocator
 	PARENT_SCOPE
 )

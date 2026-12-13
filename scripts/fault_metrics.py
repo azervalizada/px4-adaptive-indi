@@ -62,20 +62,22 @@ def main():
     ap.add_argument("--runs", default="runs")
     ap.add_argument("-o", "--out", default="figures/04_partial_fault_sweep.png")
     ap.add_argument("--csv", default="results/partial_fault_sweep.csv")
+    ap.add_argument("--configs", nargs="+", default=["pid", "indi"])
+    ap.add_argument("--title", default="PX4 SIH quadx, hover at 5 m: undetected partial loss of one rotor")
     a = ap.parse_args()
 
     rows = []
     for d in sorted(glob.glob(os.path.join(a.runs, "eff*_*"))):
-        m = re.match(r"eff(\d+)_(pid|indi)$", os.path.basename(d))
+        m = re.match(r"eff(\d+)_(.+)$", os.path.basename(d))
         logs = glob.glob(os.path.join(d, os.path.basename(d) + ".ulg"))
-        if not m or not logs:
+        if not m or not logs or m.group(2) not in a.configs:
             continue
         r = metrics(logs[0])
         if r is None:
             continue
         r.update(eta=int(m.group(1)) / 100, ctrl=m.group(2))
         rows.append(r)
-    rows.sort(key=lambda r: (r["ctrl"], -r["eta"]))
+    rows.sort(key=lambda r: (a.configs.index(r["ctrl"]), -r["eta"]))
 
     os.makedirs(os.path.dirname(a.csv), exist_ok=True)
     keys = ["ctrl", "eta", "tilt_max", "alt_loss", "horiz_max", "yaw_rate_max", "sink_max", "lost"]
@@ -84,13 +86,17 @@ def main():
         w.writeheader()
         for r in rows:
             w.writerow({k: (round(r[k], 3) if isinstance(r[k], float) else r[k]) for k in keys})
-    print(f"{'ctrl':5s} {'eta':>5s} {'tilt_max':>9s} {'alt_loss':>9s} {'horiz_max':>10s} {'yaw_max':>8s} {'sink_max':>8s}  lost")
+    print(f"{'config':15s} {'eta':>5s} {'tilt_max':>9s} {'alt_loss':>9s} {'horiz_max':>10s} {'yaw_max':>8s} {'sink_max':>8s}  lost")
     for r in rows:
-        print(f"{r['ctrl']:5s} {r['eta']:5.2f} {r['tilt_max']:9.1f} {r['alt_loss']:9.2f} "
+        print(f"{r['ctrl']:15s} {r['eta']:5.2f} {r['tilt_max']:9.1f} {r['alt_loss']:9.2f} "
               f"{r['horiz_max']:10.2f} {r['yaw_rate_max']:8.1f} {r['sink_max']:8.2f}  {r['lost']}")
 
+    labels = {"pid": "stock PID", "indi": "INDI", "indi_fta_noest": "INDI + FT allocator, no estimate",
+              "indi_fta": "INDI + FT allocator + estimate"}
+    colors = {"pid": "C0", "indi": "C1", "indi_fta_noest": "C2", "indi_fta": "C3"}
     fig, ax = plt.subplots(1, 3, figsize=(14, 4))
-    for ctrl, col, lbl in [("pid", "C0", "stock PID"), ("indi", "C1", "INDI")]:
+    for ctrl in a.configs:
+        col, lbl = colors.get(ctrl, "k"), labels.get(ctrl, ctrl)
         rs = [r for r in rows if r["ctrl"] == ctrl]
         if not rs:
             continue
@@ -105,7 +111,7 @@ def main():
         ax[k].set_xlabel("lost effectiveness of rotor 1, 1 − η")
         ax[k].grid(alpha=0.3)
     ax[0].legend(title="x = could not stay airborne")
-    fig.suptitle("PX4 SIH quadx, hover at 5 m: undetected partial loss of one rotor")
+    fig.suptitle(a.title)
     fig.tight_layout()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     fig.savefig(a.out, dpi=110)

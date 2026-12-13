@@ -8,10 +8,10 @@ software-in-the-loop (SIH) on a quadrotor and a standard VTOL (quadplane).
 > ideas, not the code behind any publication. Results here are from PX4 SITL and are
 > not reported in, or taken from, the author's research paper on the same topic.
 
-**Status:** steps 1-4 of 7 done. An INDI rate controller runs in PX4, matches the stock PID's
-rate tracking, and under an undetected partial rotor fault halves the peak tilt and keeps
-the position excursion 5-10x smaller. An onboard estimator identifies which rotor lost how
-much thrust within about 0.1 s, with no false alarms in aggressive maneuvers.
+**Status:** steps 1-5 done. INDI rate control, an onboard estimator that finds which rotor
+lost how much thrust within about 0.1 s, and a fault-tolerant allocator that uses it. Together
+they keep a quadrotor at altitude with one rotor down to **20 % of its thrust** (stock PX4:
+50 %), losing at most 0.12 m. Complete loss of a rotor is not handled yet.
 
 ## Why
 
@@ -23,24 +23,37 @@ project adds:
 1. an INDI angular-rate controller as a drop-in replacement for `mc_rate_control`;
 2. online identification of per-rotor effectiveness (recursive least squares with a
    change-triggered covariance reset), published on its own uORB topic;
-3. scripted, reproducible SITL fault scenarios with ULog-based evaluation.
+3. a fault-tolerant control allocator that uses that estimate and gives up yaw before
+   thrust, so a weakened rotor makes the vehicle spin instead of fall;
+4. scripted, reproducible SITL fault scenarios with ULog-based evaluation, and a small PX4
+   patch that makes partial rotor faults simulable at all.
 
 ## Headline result
 
-![Partial rotor-fault sweep, stock PID vs INDI](figures/04_partial_fault_sweep.png)
+![Allocator sweep: stock PX4 allocation vs fault-tolerant allocation](figures/07_allocator_sweep.png)
 
-One rotor silently loses part of its thrust in hover (PX4 SIH quadrotor). With the INDI rate
-controller from this repository the peak tilt is halved and the position excursion is 5x
-smaller than with PX4's stock PID, without any knowledge of the fault. Separately, the
-onboard estimator finds the faulty rotor and its remaining effectiveness within about 0.1 s. Below η ≈ 0.5 no
-rate controller can keep the vehicle airborne in this configuration; the reason, and what
-it takes to go further, are in [Partial rotor faults](#partial-rotor-faults-step-3).
+Rotor 1 of a PX4 SIH quadrotor silently drops to a fraction η of its thrust while hovering at
+5 m. With PX4's own control allocation the vehicle cannot stay airborne below η ≈ 0.5. With the
+fault-tolerant allocator from this repository, fed by the onboard effectiveness estimate, it
+**holds altitude down to η = 0.2 and loses at most 0.12 m**, spinning about its vertical axis
+instead. Below that the spin gets too fast for PX4's attitude control (next step).
+
+| η | INDI + PX4 allocator | INDI + FT allocator, no estimate | **INDI + FT allocator + estimate** |
+|---|---|---|---|
+| 0.5 | 0.33 m | 0.32 m | **0.02 m** |
+| 0.4 | lost | 0.39 m | **0.03 m** |
+| 0.3 | lost | 0.45 m | **0.05 m** |
+| 0.2 | lost | 0.52 m | **0.12 m** |
+| 0.1, 0 | lost | lost | lost |
+
+(altitude loss in the 10 s after the fault; "lost" = reached the ground)
 
 ## Repository layout
 
 ```
 src/modules/mc_indi_rate_control/          the INDI rate controller (PX4 external module)
 src/modules/rotor_effectiveness_estimator/ online per-rotor effectiveness (RLS), publishes rotor_effectiveness
+src/modules/fault_tolerant_allocator/      quad X allocation with the estimate, roll/pitch > thrust > yaw
 msg/RotorEffectiveness.msg                 the new uORB message
 tests/                                     host unit tests (no PX4 runtime needed)
 patches/                            small PX4 patch: partial rotor effectiveness in SIH
@@ -282,9 +295,54 @@ All 12 flights of the fault sweep (6 severities × 2 controllers), estimate 1-9 
   term then fits less well, and the healthy rotors' estimates spread by up to ±10 %. The
   faulty rotor is still identified within 0.02.
 
-What this enables, and what is not done yet: the estimate is published but not yet used. Feeding
-it to the allocator, and deliberately giving up yaw when η falls below the hover throttle, is
-the obvious next experiment.
+The next section uses the estimate in the control allocation.
+
+## Fault-tolerant allocation (`src/modules/fault_tolerant_allocator`)
+
+**Why the vehicle sank.** With rotor 1 at η = 0.3, PX4's sequential-desaturation allocator
+first mixes roll and pitch, finds the weak rotor saturated and **lowers the collective thrust**
+to make room, then adds whatever yaw still fits. It also believes rotor 1 is healthy. Yet the
+physics leave room: if yaw is let go, rotor 1 and its diagonal partner (rotor 2) can run at 0.3
+of full thrust while rotors 3 and 4 run at 0.69, which balances roll and pitch and still adds
+up to hover thrust. The price is a yaw torque, so the vehicle spins. It settles at about
+190 deg/s, where rotor drag balances that torque.
+
+**What the allocator does.** It works in effective thrusts T_i = η_i·u_i, bounded by
+0 ≤ T_i ≤ η_i, with η from `rotor_effectiveness`. Roll, pitch, yaw and collective are four
+linear combinations of the four T_i, so with fixed roll, pitch and collective each rotor's
+bound gives an interval for yaw. The allocator applies the priorities **roll/pitch >
+thrust > yaw**:
+
+- it clips the requested yaw to the intersection of those intervals;
+- if the intersection is empty, it lowers the collective to the largest value that leaves a
+  feasible yaw (the infeasibility is convex in the collective: a ternary search, then a bisection);
+- only if no collective works does it scale roll and pitch.
+
+It publishes `actuator_motors` and the saturation feedback (`control_allocator_status`) that
+INDI uses to know which torque was really applied. It replaces `control_allocator` at runtime
+(`ALLOC=fta`). The core is header-only
+([`QuadFaultTolerantAllocation.hpp`](src/modules/fault_tolerant_allocator/QuadFaultTolerantAllocation.hpp))
+and has its own host test.
+
+### Results
+
+![η = 0.3: PX4 allocator vs fault-tolerant allocator](figures/08_eta030_px4_allocator_vs_fta.png)
+
+At η = 0.3 (figure above) the PX4 allocator lets the vehicle drop 5 m in about 2 s; it then
+hops along the ground. The fault-tolerant allocator keeps it at 5 m (−0.05 m), within 0.06 m
+horizontally and 5° of tilt, spinning at about 190 deg/s, and lands it on command. Over the
+sweep (headline figure, `results/allocator_sweep.csv`):
+
+- **The priorities alone do most of the work.** Even without the estimate (assuming η = 1)
+  the vehicle stays up to η = 0.2, losing about 0.4-0.5 m: INDI absorbs the model error.
+- **The estimate removes the remaining sag.** Altitude loss drops 4-16x (0.32 → 0.02 m at
+  η = 0.5, 0.52 → 0.12 m at η = 0.2), because the allocator puts the right command on the
+  weak rotor from the start instead of waiting for INDI's correction. In closed loop the
+  estimator still finds η within 0.012 (0.291 for 0.30, 0.188 for 0.20).
+- **Limit: η ≤ 0.1, including complete loss.** The spin reaches 350-450 deg/s and the vehicle
+  flips. The allocation is still feasible; what fails is PX4's cascaded attitude control,
+  which assumes yaw is controlled. Flying a spinning vehicle needs reduced-attitude
+  ("primary axis") control, as in Mueller and D'Andrea (ICRA 2014). That is the next step.
 
 ## Running the experiments
 
@@ -295,16 +353,22 @@ RATE_CTRL=indi MANEUVER=scripts/maneuvers/excite.py scripts/sih_flight.sh excite
 python3 scripts/compare_tracking.py runs/excite_pid/excite_pid.ulg runs/excite_indi/excite_indi.ulg --labels PID INDI
 python3 scripts/identify_effectiveness.py runs/excite_pid/excite_pid.ulg
 scripts/sweep_eff.sh                                   # 12 flights, about 13 min
+CONFIGS="indi indi_fta_noest indi_fta" scripts/sweep_eff.sh 0.5 0.4 0.3 0.25 0.2 0.1 0.0
+python3 scripts/fault_metrics.py --configs indi indi_fta_noest indi_fta --csv results/allocator_sweep.csv -o figures/07_allocator_sweep.png
+RATE_CTRL=indi ALLOC=fta FAULT_EFF=0.3 scripts/sih_flight.sh eff030_indi_fta eff 1 15
 python3 scripts/fault_metrics.py
 python3 scripts/estimator_eval.py runs/eff0*/*.ulg runs/excite_*/*.ulg
 ```
 
-Host unit test of the estimator (needs only the PX4 source and a configured build for headers):
+Host unit tests of the estimator and the allocator (the first needs the PX4 source and a
+configured build for headers, the second nothing):
 
 ```bash
 g++ -std=c++17 -O2 -I PX4-Autopilot/src/lib -I PX4-Autopilot/platforms/common/include \
     -I PX4-Autopilot/build/px4_sitl_default -I src/modules/rotor_effectiveness_estimator \
     tests/test_rotor_effectiveness_rls.cpp -o /tmp/test_rls && /tmp/test_rls
+g++ -std=c++17 -O2 -I src/modules/fault_tolerant_allocator \
+    tests/test_quad_fault_tolerant_allocation.cpp -o /tmp/test_fta && /tmp/test_fta
 ```
 
 `sih_flight.sh` also starts `rotor_effectiveness_estimator` in every flight and adds
@@ -319,10 +383,11 @@ actuator outputs, so stopping the PID first freezes simulated time.
 2. ✅ `mc_indi_rate_control`: baseline INDI, identified G, compared with PID
 3. ✅ Partial-fault SIH patch and severity sweep, PID vs INDI
 4. ✅ Onboard RLS rotor-effectiveness estimation with change detection, new uORB topic
-5. ⬜ Use the estimate: allocator update and yaw relaxation below the hover throttle
-6. ⬜ `standard_vtol`: faults in hover and during the forward transition
-7. ⬜ CI: unit tests and a SITL fault scenario on GitHub Actions
-8. ⬜ Write-up and upstream contributions
+5. ✅ Fault-tolerant allocation with the estimate: yaw given up before thrust, η down to 0.2
+6. ⬜ Spinning flight (reduced-attitude control) for η ≤ 0.1 and complete rotor loss
+7. ⬜ `standard_vtol`: faults in hover and during the forward transition
+8. ⬜ CI: unit tests and a SITL fault scenario on GitHub Actions
+9. ⬜ Write-up and upstream contributions
 
 ## License
 
