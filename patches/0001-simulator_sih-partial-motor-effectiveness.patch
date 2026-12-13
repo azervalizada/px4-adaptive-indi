@@ -1,8 +1,8 @@
 diff --git a/src/modules/simulation/simulator_sih/sih.cpp b/src/modules/simulation/simulator_sih/sih.cpp
-index ab5e6128..a8490ea3 100644
+index ab5e6128..e642701c 100644
 --- a/src/modules/simulation/simulator_sih/sih.cpp
 +++ b/src/modules/simulation/simulator_sih/sih.cpp
-@@ -481,6 +481,18 @@ void Sih::parameters_updated()
+@@ -481,6 +481,22 @@ void Sih::parameters_updated()
  
  	_T_TAU = _param_sih_t_tau.get();
  
@@ -10,18 +10,22 @@ index ab5e6128..a8490ea3 100644
 +	const float eff_motor_value = math::constrain(_param_sih_mot_fail_eff.get(), 0.f, 1.f);
 +
 +	if (eff_motor_index != _eff_motor_index || fabsf(eff_motor_value - _eff_motor_value) > FLT_EPSILON) {
++		const bool was_active = _eff_motor_index >= 0;
 +		_eff_motor_index = eff_motor_index;
 +		_eff_motor_value = eff_motor_value;
 +
 +		if (_eff_motor_index >= 0) {
 +			PX4_WARN("motor %d effectiveness %.2f", _eff_motor_index + 1, (double)_eff_motor_value);
++
++		} else if (was_active) {
++			PX4_INFO("motor effectiveness restored");
 +		}
 +	}
 +
  	_v_wind_N = Vector3f(_param_sih_wind_n.get(), _param_sih_wind_e.get(), 0.f);
  }
  
-@@ -503,6 +515,11 @@ void Sih::read_motors(const float dt)
+@@ -503,6 +519,11 @@ void Sih::read_motors(const float dt)
  
  				} else {
  					float u_sp = actuators_out.output[i];

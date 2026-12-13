@@ -34,6 +34,8 @@ project adds:
 
 ![Allocator sweep: stock PX4 allocation vs fault-tolerant allocation](figures/07_allocator_sweep.png)
 
+*A narrative write-up of the whole project: [docs/writeup.md](docs/writeup.md).*
+
 Rotor 1 of a PX4 SIH quadrotor silently drops to a fraction η of its thrust while hovering at
 5 m. With PX4's own control allocation the vehicle cannot stay airborne below η ≈ 0.5. With the
 fault-tolerant allocator from this repository, fed by the onboard effectiveness estimate, it
@@ -118,7 +120,7 @@ python3 scripts/plot_ulog.py runs/hover_baseline/hover_baseline.ulg \
 
 The last row is
 [`patches/0001-simulator_sih-partial-motor-effectiveness.patch`](patches/0001-simulator_sih-partial-motor-effectiveness.patch)
-(42 lines in `simulator_sih`). PX4 has no way to simulate a partially effective rotor, which is
+(45 lines in `simulator_sih`). PX4 has no way to simulate a partially effective rotor, which is
 the realistic case for a damaged propeller or a degraded motor or ESC, and the case adaptive
 control is for. SIH logs `motor N effectiveness η` when it takes effect, which marks the fault
 time in the ULog. Planned as an upstream PR.
@@ -412,7 +414,7 @@ python3 scripts/ci_check.py runs/ci_eff030/ci_eff030.ulg
 6. ⬜ Spinning flight (reduced-attitude control) for η ≤ 0.1 and complete rotor loss
 7. ⬜ `standard_vtol`: faults in hover and during the forward transition
 8. ✅ CI: unit tests and a SITL fault scenario with acceptance checks on GitHub Actions
-9. ⬜ Write-up and upstream contributions
+9. ✅ Write-up ([docs/writeup.md](docs/writeup.md)); SIH patch prepared as a PX4 pull request
 
 ## License
 
