@@ -1,7 +1,7 @@
 // Host test of RotorEffectivenessRls (no PX4 runtime needed, only its matrix library).
 //
 //   g++ -std=c++17 -O2 -I PX4-Autopilot/src/lib -I PX4-Autopilot/platforms/common/include \
-//       -I PX4-Autopilot/build/px4_sitl_default -I src/modules/rotor_effectiveness_estimator \
+//       -I tests/stubs -I src/modules/rotor_effectiveness_estimator \
 //       tests/test_rotor_effectiveness_rls.cpp -o /tmp/test_rls && /tmp/test_rls
 //
 // Synthetic hover data from the estimator's own measurement model with noise, a fault on

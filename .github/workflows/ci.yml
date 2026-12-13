@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  PX4_COMMIT: 1b9faa6b88c89b7ffd1c85e674d808e8ff0ba113   # PX4 main, 11 Dec 2026
+
+jobs:
+  unit-tests:
+    name: Unit tests (host)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the PX4 headers the tests need (matrix library)
+        run: |
+          git init -q PX4-Autopilot && cd PX4-Autopilot
+          git remote add origin https://github.com/PX4/PX4-Autopilot.git
+          git sparse-checkout set src/lib/matrix platforms/common/include
+          git fetch -q --depth 1 --filter=blob:none origin "$PX4_COMMIT"
+          git checkout -q FETCH_HEAD
+
+      - name: Rotor-effectiveness estimator (RLS)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wno-comment -I PX4-Autopilot/src/lib -I PX4-Autopilot/platforms/common/include \
+              -I tests/stubs -I src/modules/rotor_effectiveness_estimator \
+              tests/test_rotor_effectiveness_rls.cpp -o test_rls
+          ./test_rls
+
+      - name: Fault-tolerant allocation
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wno-comment -I src/modules/fault_tolerant_allocator \
+              tests/test_quad_fault_tolerant_allocation.cpp -o test_fta
+          ./test_fta
+
+  sitl-fault-scenario:
+    name: SITL rotor-fault scenario
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch PX4 at the pinned commit
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/PX4/PX4-Autopilot.git
+          cd PX4-Autopilot
+          git checkout -q "$PX4_COMMIT"
+          # every submodule except the ModalAI VOXL2 ones (not needed for SITL)
+          paths=$(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -v voxl2)
+          git submodule update --init --recursive --depth 1 --jobs 8 -- $paths
+          git apply ../patches/0001-simulator_sih-partial-motor-effectiveness.patch
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ccache ninja-build
+          pip install --break-system-packages -q -r PX4-Autopilot/Tools/setup/requirements.txt pyulog pymavlink matplotlib
+
+      - name: ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-sitl-${{ env.PX4_COMMIT }}-${{ hashFiles('src/**', 'msg/**', 'patches/**') }}
+          restore-keys: |
+            ccache-sitl-${{ env.PX4_COMMIT }}-
+
+      - name: Build PX4 SITL with this repository's modules
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          GIT_SUBMODULES_ARE_EVIL: 1
+          DONT_RUN: 1
+        run: |
+          cd PX4-Autopilot
+          make px4_sitl_default EXTERNAL_MODULES_LOCATION=$GITHUB_WORKSPACE
+          ls build/px4_sitl_default/bin | grep -E "indi|rotor_eff|fault_tol"
+
+      - name: Fly the scenario (rotor 1 drops to 30 % in hover; INDI, estimator, FT allocator)
+        run: |
+          RATE_CTRL=indi ALLOC=fta FAULT_EFF=0.3 scripts/sih_flight.sh ci_eff030 eff 1 15
+
+      - name: Acceptance check
+        run: |
+          python3 scripts/ci_check.py runs/ci_eff030/ci_eff030.ulg | tee ci_result.txt
+          python3 scripts/plot_ulog.py runs/ci_eff030/ci_eff030.ulg -o ci_eff030.png
+          { echo '```'; cat ci_result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log and plot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sitl-fault-scenario
+          path: |
+            runs/ci_eff030/ci_eff030.ulg
+            runs/ci_eff030/px4_console.txt
+            runs/ci_eff030/commands.txt
+            ci_eff030.png
+            ci_result.txt
+          if-no-files-found: ignore

@@ -1,5 +1,7 @@
 # px4-adaptive-indi
 
+[![CI](https://github.com/azervalizada/px4-adaptive-indi/actions/workflows/ci.yml/badge.svg)](https://github.com/azervalizada/px4-adaptive-indi/actions/workflows/ci.yml)
+
 Adaptive Incremental Nonlinear Dynamic Inversion (INDI) with online rotor-fault
 identification, implemented as PX4 flight-control modules in C++ and tested in PX4
 software-in-the-loop (SIH) on a quadrotor and a standard VTOL (quadplane).
@@ -360,12 +362,12 @@ python3 scripts/fault_metrics.py
 python3 scripts/estimator_eval.py runs/eff0*/*.ulg runs/excite_*/*.ulg
 ```
 
-Host unit tests of the estimator and the allocator (the first needs the PX4 source and a
-configured build for headers, the second nothing):
+Host unit tests of the estimator and the allocator (the first needs PX4's matrix headers, the
+second nothing):
 
 ```bash
 g++ -std=c++17 -O2 -I PX4-Autopilot/src/lib -I PX4-Autopilot/platforms/common/include \
-    -I PX4-Autopilot/build/px4_sitl_default -I src/modules/rotor_effectiveness_estimator \
+    -I tests/stubs -I src/modules/rotor_effectiveness_estimator \
     tests/test_rotor_effectiveness_rls.cpp -o /tmp/test_rls && /tmp/test_rls
 g++ -std=c++17 -O2 -I src/modules/fault_tolerant_allocator \
     tests/test_quad_fault_tolerant_allocation.cpp -o /tmp/test_fta && /tmp/test_fta
@@ -377,6 +379,29 @@ g++ -std=c++17 -O2 -I src/modules/fault_tolerant_allocator \
 matters: in SITL lockstep the simulator only advances once the control chain has produced
 actuator outputs, so stopping the PID first freezes simulated time.
 
+## Continuous integration
+
+Every push runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions:
+
+1. **Unit tests (host):** the estimator and allocation cores are compiled against PX4's matrix
+   library alone (a sparse checkout of PX4 at the pinned commit) and run.
+2. **SITL rotor-fault scenario:** PX4 is built at the pinned commit with the SIH patch and this
+   repository's modules. Then a full flight runs: rotor 1 silently drops to 30 % in hover, with
+   INDI, the estimator and the fault-tolerant allocator. [`scripts/ci_check.py`](scripts/ci_check.py)
+   fails the build unless all of these hold:
+   - the vehicle stays airborne, losing less than 0.3 m;
+   - the estimator detects the fault within 0.3 s, with no reset before it;
+   - the faulty rotor's η is estimated within 0.05;
+   - the healthy rotors' η stay within 0.1 of 1.
+
+   The log, console output and a plot are kept as build artifacts. The check is also a quick
+   way to verify a change locally:
+
+```bash
+RATE_CTRL=indi ALLOC=fta FAULT_EFF=0.3 scripts/sih_flight.sh ci_eff030 eff 1 15
+python3 scripts/ci_check.py runs/ci_eff030/ci_eff030.ulg
+```
+
 ## Roadmap
 
 1. ✅ Environment, SIH test harness, logging, stock-PID fault baseline
@@ -386,7 +411,7 @@ actuator outputs, so stopping the PID first freezes simulated time.
 5. ✅ Fault-tolerant allocation with the estimate: yaw given up before thrust, η down to 0.2
 6. ⬜ Spinning flight (reduced-attitude control) for η ≤ 0.1 and complete rotor loss
 7. ⬜ `standard_vtol`: faults in hover and during the forward transition
-8. ⬜ CI: unit tests and a SITL fault scenario on GitHub Actions
+8. ✅ CI: unit tests and a SITL fault scenario with acceptance checks on GitHub Actions
 9. ⬜ Write-up and upstream contributions
 
 ## License
