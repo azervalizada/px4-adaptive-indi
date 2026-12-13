@@ -60,19 +60,18 @@ index 2be91ce4..c8586c1f 100644
  		(ParamFloat<px4::params::SIH_F_T_MAX>) _param_sih_f_t_max,
  		(ParamFloat<px4::params::SIH_F_Q_MAX>) _param_sih_f_q_max,
 diff --git a/src/modules/simulation/simulator_sih/sih_params.yaml b/src/modules/simulation/simulator_sih/sih_params.yaml
-index 0588da5b..868c075b 100644
+index 0588da5b..af7d9422 100644
 --- a/src/modules/simulation/simulator_sih/sih_params.yaml
 +++ b/src/modules/simulation/simulator_sih/sih_params.yaml
-@@ -333,6 +333,27 @@ parameters:
+@@ -333,6 +333,26 @@ parameters:
        type: float
        default: 0.05
        unit: s
 +    SIH_MOT_FAIL_ID:
 +      description:
 +        short: Motor with reduced effectiveness
-+        long: Motor index (1-based, as for the failure command) whose output is scaled by
-+          SIH_MOT_FAIL_EFF, to simulate a partial loss of thrust that the autopilot is not
-+          told about (damaged propeller, degraded motor or ESC). 0 disables it.
++        long: Motor index, 1-based as in the failure command, whose output is scaled by
++          SIH_MOT_FAIL_EFF without informing the autopilot. Set to 0 to disable.
 +      type: int32
 +      default: 0
 +      min: 0
@@ -80,8 +79,8 @@ index 0588da5b..868c075b 100644
 +    SIH_MOT_FAIL_EFF:
 +      description:
 +        short: Effectiveness of the motor in SIH_MOT_FAIL_ID
-+        long: Fraction of the commanded output the motor delivers (1 = healthy, 0 = no
-+          output). Thrust and reaction torque scale with it, as does the reported RPM.
++        long: Fraction of its command the motor delivers. Thrust, reaction torque and
++          reported RPM scale with it.
 +      type: float
 +      default: 1.0
 +      min: 0.0

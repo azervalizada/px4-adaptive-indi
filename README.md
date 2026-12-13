@@ -123,7 +123,7 @@ The last row is
 (45 lines in `simulator_sih`). PX4 has no way to simulate a partially effective rotor, which is
 the realistic case for a damaged propeller or a degraded motor or ESC, and the case adaptive
 control is for. SIH logs `motor N effectiveness η` when it takes effect, which marks the fault
-time in the ULog. Planned as an upstream PR.
+time in the ULog. Submitted upstream as a PX4 pull request.
 
 ## The INDI rate controller (`src/modules/mc_indi_rate_control`)
 
@@ -414,7 +414,8 @@ python3 scripts/ci_check.py runs/ci_eff030/ci_eff030.ulg
 6. ⬜ Spinning flight (reduced-attitude control) for η ≤ 0.1 and complete rotor loss
 7. ⬜ `standard_vtol`: faults in hover and during the forward transition
 8. ✅ CI: unit tests and a SITL fault scenario with acceptance checks on GitHub Actions
-9. ✅ Write-up ([docs/writeup.md](docs/writeup.md)); SIH patch prepared as a PX4 pull request
+9. ✅ Write-up ([docs/writeup.md](docs/writeup.md)); SIH patch submitted to PX4 as a pull request
+   (branch [`azervalizada/sih-partial-motor-effectiveness`](https://github.com/azervalizada/PX4-Autopilot/tree/azervalizada/sih-partial-motor-effectiveness))
 
 ## License
 
